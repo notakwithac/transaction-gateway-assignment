@@ -1,0 +1,13 @@
+version: "3.9"
+services:
+  payment-service:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - SUCCESS_THRESHOLD=0.9
+      - HEALTH_WINDOW_MINUTES=15
+      - UNHEALTHY_DURATION_MINUTES=30
+      - MIN_SAMPLE_SIZE=20
+      - GATEWAY_WEIGHTS={"razorpay":50,"payu":30,"cashfree":20}

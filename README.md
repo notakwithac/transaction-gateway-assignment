@@ -1,0 +1,94 @@
+# Dynamic Payment Gateway Routing Service
+
+## Run locally
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn src.index:app --reload --port 3000
+```
+
+Service starts on `http://localhost:3000`.
+
+## APIs
+
+### Initiate Transaction
+
+- Endpoint: `POST /transactions/initiate`
+- Example payload:
+
+```json
+{
+  "order_id": "ORD123",
+  "amount": 499.0,
+  "payment_instrument": {
+    "type": "card",
+    "card_number": "****",
+    "expiry": "12/29"
+  }
+}
+```
+
+### Callback
+
+- Endpoint: `POST /transactions/callback`
+- Generic payload:
+
+```json
+{
+  "order_id": "ORD123",
+  "transaction_id": "txn_uuid",
+  "gateway": "razorpay",
+  "status": "success"
+}
+```
+
+- Gateway-specific examples also supported:
+  - PayU style (`txnid`, `hash`, `error_Message`)
+  - Cashfree style (`cf_payment_id`, `payment_status`, `payment_message`)
+
+## Assignment Checklist Mapping
+
+- Weighted routing: gateways are selected via weighted random across healthy gateways only.
+- Health-aware exclusion: callback outcomes update rolling success-rate stats, and gateways below threshold are marked unhealthy and excluded for cooldown period.
+- Multiple attempts for same order: supported; callback resolution by `order_id` picks the latest pending transaction for the gateway.
+- Mock gateways: adapter layer returns mock gateway acknowledgement/references, no real PSP calls.
+- Extensible callback normalization: mapper strategy supports generic + gateway-specific callback payload shapes.
+- Logging: structured JSON logs capture routing decisions, callback processing, health state changes, and failures.
+
+## Gateway Health Rules
+
+- Rolling health window: `HEALTH_WINDOW_MINUTES` (default 15)
+- Threshold: `SUCCESS_THRESHOLD` (default 0.9)
+- Minimum samples: `MIN_SAMPLE_SIZE` (default 20)
+- Unhealthy cooldown: `UNHEALTHY_DURATION_MINUTES` (default 30)
+
+## Testing
+
+```bash
+pytest
+```
+
+Current automated coverage includes:
+- weighted routing behavior and healthy/unhealthy filtering
+- health degradation and auto-recovery after cooldown
+- callback payload normalization (generic + Cashfree)
+- end-to-end initiate/callback flows, callback idempotency
+- callback by `order_id` for multiple attempts
+- PayU callback payload shape handling
+
+## Docker
+
+```bash
+docker compose up --build
+```
+
+## Environment variables
+
+- `PORT`
+- `GATEWAY_WEIGHTS` (JSON string)
+- `SUCCESS_THRESHOLD`
+- `HEALTH_WINDOW_MINUTES`
+- `UNHEALTHY_DURATION_MINUTES`
+- `MIN_SAMPLE_SIZE`
