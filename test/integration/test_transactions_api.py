@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from src.app import create_app
+from src.repositories.inmemory_repository import InMemoryRepository
+
+
+class StaticRandom:
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def next(self) -> float:
+        return self.value
+
+
+def start_client(dependencies: dict | None = None) -> TestClient:
+    app = create_app(dependencies)
+    return TestClient(app)
+
+
+def test_initiate_transaction_and_process_success_callback() -> None:
+    client = start_client()
+
+    initiate_response = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORD123",
+            "amount": 499,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    )
+
+    assert initiate_response.status_code == 201
+    initiated = initiate_response.json()
+    assert initiated["transaction"]["status"] == "pending"
+    assert (
+        initiated["transaction"]["gateway_reference"]
+        == initiated["gateway_response"]["gateway_reference"]
+    )
+
+    callback_response = client.post(
+        "/transactions/callback",
+        json={
+            "transaction_id": initiated["transaction"]["transaction_id"],
+            "gateway": initiated["transaction"]["gateway"],
+            "status": "success",
+        },
+    )
+
+    assert callback_response.status_code == 200
+    callback_data = callback_response.json()
+    assert callback_data["transaction"]["status"] == "success"
+    assert callback_data["deduplicated"] is False
+
+
+def test_duplicate_callback_is_idempotently_deduplicated() -> None:
+    client = start_client()
+
+    initiate_response = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORDDUP",
+            "amount": 199,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    )
+    initiated = initiate_response.json()
+
+    payload = {
+        "transaction_id": initiated["transaction"]["transaction_id"],
+        "gateway": initiated["transaction"]["gateway"],
+        "status": "failure",
+        "reason": "Customer Cancelled",
+    }
+
+    first = client.post("/transactions/callback", json=payload)
+    assert first.status_code == 200
+
+    second = client.post("/transactions/callback", json=payload)
+    assert second.status_code == 200
+    out = second.json()
+    assert out["deduplicated"] is True
+    assert out["transaction"]["status"] == "failure"
+
+
+def test_callback_by_order_id_updates_latest_pending_attempt() -> None:
+    gateway_config = [{"name": "razorpay", "weight": 100, "enabled": True}]
+    repository = InMemoryRepository(gateway_config)
+    client = start_client(
+        {
+            "repository": repository,
+            "random_provider": StaticRandom(0.1),
+        }
+    )
+
+    first = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORD-RETRY",
+            "amount": 499,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    ).json()
+    second = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORD-RETRY",
+            "amount": 499,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    ).json()
+
+    callback = client.post(
+        "/transactions/callback",
+        json={
+            "order_id": "ORD-RETRY",
+            "gateway": "razorpay",
+            "status": "success",
+        },
+    )
+
+    assert callback.status_code == 200
+    out = callback.json()
+    assert out["transaction"]["transaction_id"] == second["transaction"]["transaction_id"]
+    assert out["transaction"]["status"] == "success"
+    assert repository.find_transaction_by_id(first["transaction"]["transaction_id"]).status == "pending"
+
+
+def test_supports_payu_callback_payload_shape() -> None:
+    gateway_config = [{"name": "payu", "weight": 100, "enabled": True}]
+    repository = InMemoryRepository(gateway_config)
+    client = start_client({"repository": repository, "random_provider": StaticRandom(0.1)})
+
+    initiated = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORD-PAYU",
+            "amount": 199,
+            "payment_instrument": {"type": "upi", "vpa": "u@upi"},
+        },
+    ).json()
+
+    callback = client.post(
+        "/transactions/callback",
+        json={
+            "txnid": "ORD-PAYU",
+            "hash": "hash-value",
+            "status": "SUCCESS",
+            "error_Message": None,
+        },
+    )
+
+    assert callback.status_code == 200
+    out = callback.json()
+    assert out["transaction"]["transaction_id"] == initiated["transaction"]["transaction_id"]
+    assert out["transaction"]["status"] == "success"
+
+
+def test_initiate_rejects_invalid_json_payload() -> None:
+    client = start_client()
+
+    response = client.post(
+        "/transactions/initiate",
+        data='{"order_id": "ORD-JSON", "amount": 100',
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"error": "Invalid JSON payload"}
+
+
+def test_initiate_rejects_missing_required_fields() -> None:
+    client = start_client()
+
+    response = client.post(
+        "/transactions/initiate",
+        json={
+            "amount": 499,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"error": "order_id is required", "details": None}
+
+
+def test_callback_rejects_unknown_payload_shape() -> None:
+    client = start_client()
+
+    response = client.post("/transactions/callback", json={"foo": "bar"})
+
+    assert response.status_code == 400
+    assert response.json() == {"error": "Unknown gateway callback payload", "details": None}
+
+
+def test_callback_returns_not_found_when_transaction_missing() -> None:
+    client = start_client()
+
+    response = client.post(
+        "/transactions/callback",
+        json={
+            "transaction_id": "txn-missing",
+            "gateway": "razorpay",
+            "status": "success",
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"error": "No matching transaction found for callback", "details": None}
+
+
+def test_initiate_returns_503_when_no_eligible_gateway_available() -> None:
+    client = start_client(
+        {
+            "gateway_config": [
+                {"name": "razorpay", "weight": 100, "enabled": False},
+            ]
+        }
+    )
+
+    response = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORD-NOGW",
+            "amount": 499,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"error": "No eligible payment gateway available", "details": None}
