@@ -1,0 +1,111 @@
+import uuid
+from datetime import datetime, timezone
+
+from src.domain.transaction_model import Transaction, TransactionStatus
+from src.errors.http_error import HttpError
+from src.utils.logger import logger
+
+
+def _to_iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+class TransactionService:
+    def __init__(
+        self, repository, routing_service, health_service, callback_normalizer, gateway_adapters
+    ) -> None:
+        self.repository = repository
+        self.routing_service = routing_service
+        self.health_service = health_service
+        self.callback_normalizer = callback_normalizer
+        self.gateway_adapters = gateway_adapters
+
+    def initiate(self, payload: dict) -> dict:
+        gateway = self.routing_service.pick_gateway()
+        transaction = Transaction(
+            id=str(uuid.uuid4()),
+            order_id=payload["order_id"],
+            amount=payload["amount"],
+            payment_instrument=payload["payment_instrument"],
+            gateway=gateway,
+            status=TransactionStatus.PENDING,
+        )
+
+        self.repository.create_transaction(transaction)
+        adapter_response = self.gateway_adapters[gateway].initiate_payment(transaction)
+        transaction.gateway_reference = adapter_response.get("gateway_reference")
+
+        logger.info(
+            "transaction_initiated",
+            {
+                "order_id": transaction.order_id,
+                "transaction_id": transaction.id,
+                "gateway": gateway,
+                "gateway_reference": transaction.gateway_reference,
+                "status": transaction.status,
+            },
+        )
+
+        return {"transaction": transaction.to_dict(), "gateway_response": adapter_response}
+
+    def process_callback(self, payload: dict) -> dict:
+        normalized = self.callback_normalizer.normalize(payload)
+        logger.info(
+            "callback_normalized",
+            {
+                "gateway": normalized["gateway"],
+                "order_id": normalized.get("order_id"),
+                "transaction_id": normalized.get("id"),
+                "status": normalized["status"],
+            },
+        )
+
+        target_transaction = None
+        if normalized.get("id"):
+            target_transaction = self.repository.find_transaction_by_id(normalized["id"])
+        if target_transaction is None and normalized.get("order_id"):
+            target_transaction = self.repository.find_latest_pending_by_order_and_gateway(
+                normalized["order_id"], normalized["gateway"]
+            )
+
+        if target_transaction is None:
+            raise HttpError(404, "No matching transaction found for callback")
+
+        if target_transaction.status != TransactionStatus.PENDING:
+            logger.warn(
+                "callback_deduplicated",
+                {
+                    "transaction_id": target_transaction.id,
+                    "current_status": target_transaction.status,
+                },
+            )
+            return {"transaction": target_transaction.to_dict(), "deduplicated": True}
+
+        target_transaction.status = (
+            TransactionStatus.SUCCESS
+            if normalized["status"] == "success"
+            else TransactionStatus.FAILURE
+        )
+        target_transaction.failure_reason = normalized.get("reason")
+        target_transaction.updated_at = _to_iso(datetime.now(tz=timezone.utc))
+        self.repository.update_transaction(target_transaction)
+
+        health = self.health_service.record_callback_result(
+            normalized["gateway"], normalized["status"] == "success"
+        )
+        logger.info(
+            "transaction_updated_from_callback",
+            {
+                "transaction_id": target_transaction.id,
+                "order_id": target_transaction.order_id,
+                "gateway": target_transaction.gateway,
+                "status": target_transaction.status,
+                "health_status": health.get("status") if health else None,
+            },
+        )
+
+        return {
+            "transaction": target_transaction.to_dict(),
+            "gateway_health": health,
+            "deduplicated": False,
+        }
