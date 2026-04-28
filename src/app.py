@@ -48,10 +48,26 @@ def create_app(dependencies: dict | None = None) -> FastAPI:
         "success_rates",
         {"razorpay": 1.0, "payu": 1.0, "cashfree": 1.0},
     )
+    payment_success_rates = health_check_config.get(
+        "payment_success_rates",
+        {"razorpay": 1.0, "payu": 1.0, "cashfree": 1.0},
+    )
     gateway_adapters = dependencies.get("gateway_adapters") or {
-        "razorpay": RazorpayMockAdapter(success_rates.get("razorpay", 1.0), random_provider),
-        "payu": PayuMockAdapter(success_rates.get("payu", 1.0), random_provider),
-        "cashfree": CashfreeMockAdapter(success_rates.get("cashfree", 1.0), random_provider),
+        "razorpay": RazorpayMockAdapter(
+            health_check_success_rate=success_rates.get("razorpay", 1.0),
+            payment_success_rate=payment_success_rates.get("razorpay", 1.0),
+            random_provider=random_provider,
+        ),
+        "payu": PayuMockAdapter(
+            health_check_success_rate=success_rates.get("payu", 1.0),
+            payment_success_rate=payment_success_rates.get("payu", 1.0),
+            random_provider=random_provider,
+        ),
+        "cashfree": CashfreeMockAdapter(
+            health_check_success_rate=success_rates.get("cashfree", 1.0),
+            payment_success_rate=payment_success_rates.get("cashfree", 1.0),
+            random_provider=random_provider,
+        ),
     }
 
     transaction_service = dependencies.get("transaction_service") or TransactionService(

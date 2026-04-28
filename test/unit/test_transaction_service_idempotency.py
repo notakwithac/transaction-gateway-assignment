@@ -6,12 +6,13 @@ from src.services.transaction_service import TransactionService
 
 
 class StaticRoutingService:
-    def pick_gateway(self) -> str:
+    def pick_gateway(self, *_, **__) -> str:
         return "razorpay"
 
 
 class NoopHealthService:
-    pass
+    def record_callback_result(self, *_, **__):
+        return None
 
 
 class NoopCallbackNormalizer:

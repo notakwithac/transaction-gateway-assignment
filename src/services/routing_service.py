@@ -12,11 +12,18 @@ class RoutingService:
         self.health_service = health_service
         self.random_provider = random_provider
 
-    def pick_gateway(self, now: datetime | None = None) -> str:
+    def pick_gateway(
+        self,
+        now: datetime | None = None,
+        excluded_gateways: set[str] | None = None,
+    ) -> str:
         now = now or datetime.now(tz=timezone.utc)
+        excluded_gateways = excluded_gateways or set()
         gateways = []
         for gateway in self.repository.get_gateway_configs():
             if not gateway["enabled"]:
+                continue
+            if gateway["name"] in excluded_gateways:
                 continue
             if self.health_service.is_gateway_healthy(gateway["name"], now):
                 gateways.append(gateway)

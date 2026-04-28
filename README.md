@@ -82,6 +82,7 @@ Service starts on `http://localhost:3000`.
 - Unhealthy cooldown: `UNHEALTHY_DURATION_MINUTES` (default 30)
 - Active probing: background health checks run every `GATEWAY_HEALTH_CHECK_INTERVAL_SECONDS` (default 30) when `ENABLE_GATEWAY_HEALTH_CHECKS=true`
 - Probe simulation (mock gateways): set `GATEWAY_HEALTH_CHECK_SUCCESS_RATES` (JSON) to control probe pass-rate per gateway, e.g. `{"razorpay":0.8,"payu":1.0,"cashfree":0.6}`
+- Payment call simulation (mock gateways): set `GATEWAY_PAYMENT_SUCCESS_RATES` (JSON) to control initiation pass-rate per gateway, e.g. `{"razorpay":0.0,"payu":1.0,"cashfree":1.0}`
 
 ## Testing
 
@@ -117,3 +118,4 @@ docker compose up --build
 - `ENABLE_GATEWAY_HEALTH_CHECKS`
 - `GATEWAY_HEALTH_CHECK_INTERVAL_SECONDS`
 - `GATEWAY_HEALTH_CHECK_SUCCESS_RATES` (JSON map of gateway -> success probability between `0` and `1`)
+- `GATEWAY_PAYMENT_SUCCESS_RATES` (JSON map of gateway -> payment initiation success probability between `0` and `1`)

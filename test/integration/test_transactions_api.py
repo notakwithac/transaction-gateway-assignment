@@ -273,6 +273,79 @@ def test_initiate_returns_503_when_no_eligible_gateway_available() -> None:
     assert response.json() == {"error": "No eligible payment gateway available", "details": None}
 
 
+def test_initiate_retries_next_gateway_when_gateway_call_fails() -> None:
+    gateway_config = [
+        {"name": "razorpay", "weight": 50, "enabled": True},
+        {"name": "payu", "weight": 50, "enabled": True},
+    ]
+    repository = InMemoryRepository(gateway_config)
+    client = start_client(
+        {
+            "gateway_config": gateway_config,
+            "repository": repository,
+            "random_provider": StaticRandom(0.1),
+            "health_check_config": {
+                "enabled": False,
+                "interval_seconds": 30,
+                "payment_success_rates": {"razorpay": 0.0, "payu": 1.0},
+            },
+        }
+    )
+
+    response = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORD-GW-RETRY",
+            "amount": 499,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    )
+
+    body = response.json()
+    assert response.status_code == 201
+    assert body["transaction"]["gateway"] == "payu"
+    assert body["failed_attempts"][0]["gateway"] == "razorpay"
+    assert repository.transactions[0].gateway == "razorpay"
+    assert repository.transactions[0].status == "failure"
+    assert repository.transactions[1].gateway == "payu"
+    assert repository.transactions[1].status == "pending"
+
+
+def test_initiate_returns_503_when_gateway_calls_all_fail() -> None:
+    gateway_config = [
+        {"name": "razorpay", "weight": 50, "enabled": True},
+        {"name": "payu", "weight": 50, "enabled": True},
+    ]
+    client = start_client(
+        {
+            "gateway_config": gateway_config,
+            "random_provider": StaticRandom(0.1),
+            "health_check_config": {
+                "enabled": False,
+                "interval_seconds": 30,
+                "payment_success_rates": {"razorpay": 0.0, "payu": 0.0},
+            },
+        }
+    )
+
+    response = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORD-GW-FAIL",
+            "amount": 499,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    )
+
+    body = response.json()
+    assert response.status_code == 503
+    assert body["error"] == "No payment gateway accepted the transaction"
+    assert [item["gateway"] for item in body["details"]["failed_attempts"]] == [
+        "razorpay",
+        "payu",
+    ]
+
+
 def test_callback_rejects_missing_signature() -> None:
     client = start_client()
 

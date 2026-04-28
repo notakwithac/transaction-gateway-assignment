@@ -41,6 +41,40 @@ def test_health_checker_marks_gateway_unhealthy_when_success_rate_drops_below_90
     assert state.unhealthy_until is not None
 
 
+def test_health_checker_keeps_gateway_healthy_on_failed_probe_before_min_samples() -> None:
+    repository = InMemoryRepository(
+        [
+            {"name": "razorpay", "weight": 50, "enabled": True},
+            {"name": "payu", "weight": 50, "enabled": True},
+        ]
+    )
+    health = HealthService(
+        repository,
+        {
+            "success_threshold": 0.9,
+            "health_window_minutes": 15,
+            "unhealthy_duration_minutes": 30,
+            "min_sample_size": 20,
+        },
+    )
+    checker = GatewayHealthCheckerService(
+        repository,
+        health,
+        {"razorpay": SequenceAdapter([False]), "payu": SequenceAdapter([True])},
+        interval_seconds=1,
+    )
+
+    checker.run_cycle(datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+    razorpay_state = repository.get_gateway_health("razorpay")
+    payu_state = repository.get_gateway_health("payu")
+    assert razorpay_state is not None
+    assert razorpay_state.status == "healthy"
+    assert razorpay_state.unhealthy_until is None
+    assert payu_state is not None
+    assert payu_state.status == "healthy"
+
+
 def test_health_checker_ignores_disabled_gateways() -> None:
     repository = InMemoryRepository([{"name": "razorpay", "weight": 100, "enabled": False}])
     health = HealthService(

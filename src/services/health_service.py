@@ -39,6 +39,24 @@ class HealthService:
     def record_callback_result(
         self, gateway: str, is_success: bool, now: datetime | None = None
     ) -> dict | None:
+        return self._record_health_sample(
+            gateway, is_success, now, self.policy["min_sample_size"]
+        )
+
+    def record_health_probe(
+        self, gateway: str, is_success: bool, now: datetime | None = None
+    ) -> dict | None:
+        return self._record_health_sample(
+            gateway, is_success, now, self.policy["min_sample_size"]
+        )
+
+    def _record_health_sample(
+        self,
+        gateway: str,
+        is_success: bool,
+        now: datetime | None,
+        min_sample_size: int,
+    ) -> dict | None:
         now = now or datetime.now(tz=timezone.utc)
         state = self.repository.get_gateway_health(gateway)
         if state is None:
@@ -57,7 +75,7 @@ class HealthService:
         success_rate = 1 if total_count == 0 else success_count / total_count
 
         if (
-            total_count >= self.policy["min_sample_size"]
+            total_count >= min_sample_size
             and success_rate < self.policy["success_threshold"]
         ):
             state.status = GatewayStatus.UNHEALTHY
@@ -74,7 +92,7 @@ class HealthService:
                         "total_count": total_count,
                         "success_count": success_count,
                         "failure_count": failure_count,
-                        "min_sample_size": self.policy["min_sample_size"],
+                        "min_sample_size": min_sample_size,
                         "unhealthy_until": state.unhealthy_until,
                     },
                 )
@@ -88,7 +106,7 @@ class HealthService:
             "failure_count": failure_count,
             "total_count": total_count,
             "success_threshold": self.policy["success_threshold"],
-            "min_sample_size": self.policy["min_sample_size"],
+            "min_sample_size": min_sample_size,
             "unhealthy_until": state.unhealthy_until,
         }
         if is_success:

@@ -43,7 +43,7 @@ class GatewayHealthCheckerService:
                     "gateway_health_probe_missing_adapter",
                     {"gateway": gateway_name},
                 )
-                self.health_service.record_callback_result(gateway_name, False, check_time)
+                self.health_service.record_health_probe(gateway_name, False, check_time)
                 continue
 
             is_healthy = False
@@ -65,7 +65,7 @@ class GatewayHealthCheckerService:
                     "gateway_health_probe_down",
                     {"gateway": gateway_name, "probe_result": "down"},
                 )
-            self.health_service.record_callback_result(gateway_name, is_healthy, check_time)
+            self.health_service.record_health_probe(gateway_name, is_healthy, check_time)
 
     async def start(self) -> None:
         if self._task and not self._task.done():

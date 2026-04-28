@@ -26,6 +26,22 @@ def _gateway_response_for_replay(transaction: Transaction) -> dict:
     }
 
 
+def _is_gateway_response_accepted(response: dict) -> bool:
+    return response.get("acknowledged") is True and response.get("status") in {
+        "accepted",
+        "pending",
+        "success",
+    }
+
+
+def _gateway_failure_reason(response: dict | None = None, error: Exception | None = None) -> str:
+    if error is not None:
+        return str(error)
+    if response is None:
+        return "gateway_adapter_missing"
+    return response.get("reason") or response.get("error") or "gateway_payment_failed"
+
+
 class TransactionService:
     def __init__(
         self,
@@ -60,40 +76,93 @@ class TransactionService:
                     "idempotent_replay": True,
                 }
 
-        gateway = self.routing_service.pick_gateway()
-        transaction = Transaction(
-            id=str(uuid.uuid4()),
-            order_id=payload["order_id"],
-            amount=payload["amount"],
-            payment_instrument=payload["payment_instrument"],
-            gateway=gateway,
-            status=TransactionStatus.PENDING,
-        )
+        attempted_gateways: set[str] = set()
+        failed_attempts: list[dict] = []
 
-        self.repository.create_transaction(transaction)
-        adapter_response = self.gateway_adapters[gateway].initiate_payment(transaction)
-        transaction.gateway_reference = adapter_response.get("gateway_reference")
-        if idempotency_key:
-            self.repository.create_idempotency_record(
-                idempotency_key, transaction.id, _request_hash(payload)
+        while True:
+            try:
+                gateway = self.routing_service.pick_gateway(excluded_gateways=attempted_gateways)
+            except HttpError as error:
+                if failed_attempts and error.status_code == 503:
+                    raise HttpError(
+                        503,
+                        "No payment gateway accepted the transaction",
+                        {"failed_attempts": failed_attempts},
+                    ) from error
+                raise
+
+            attempted_gateways.add(gateway)
+            transaction = Transaction(
+                id=str(uuid.uuid4()),
+                order_id=payload["order_id"],
+                amount=payload["amount"],
+                payment_instrument=payload["payment_instrument"],
+                gateway=gateway,
+                status=TransactionStatus.PENDING,
             )
 
-        logger.info(
-            "transaction_initiated",
-            {
-                "order_id": transaction.order_id,
-                "transaction_id": transaction.id,
-                "gateway": gateway,
-                "gateway_reference": transaction.gateway_reference,
-                "status": transaction.status,
-            },
-        )
+            self.repository.create_transaction(transaction)
+            adapter = self.gateway_adapters.get(gateway)
+            adapter_response = None
+            error = None
+            if adapter is None:
+                is_accepted = False
+            else:
+                try:
+                    adapter_response = adapter.initiate_payment(transaction)
+                    is_accepted = _is_gateway_response_accepted(adapter_response)
+                except Exception as caught_error:  # pylint: disable=broad-exception-caught
+                    error = caught_error
+                    is_accepted = False
 
-        return {
-            "transaction": transaction.to_dict(),
-            "gateway_response": adapter_response,
-            "idempotent_replay": False,
-        }
+            if not is_accepted:
+                failure_reason = _gateway_failure_reason(adapter_response, error)
+                transaction.status = TransactionStatus.FAILURE
+                transaction.failure_reason = failure_reason
+                transaction.updated_at = _to_iso(datetime.now(tz=timezone.utc))
+                self.repository.update_transaction(transaction)
+                self.health_service.record_callback_result(gateway, False)
+                failed_attempts.append(
+                    {
+                        "gateway": gateway,
+                        "transaction_id": transaction.id,
+                        "reason": failure_reason,
+                    }
+                )
+                logger.warn(
+                    "gateway_initiation_failed",
+                    {
+                        "order_id": transaction.order_id,
+                        "transaction_id": transaction.id,
+                        "gateway": gateway,
+                        "reason": failure_reason,
+                    },
+                )
+                continue
+
+            transaction.gateway_reference = adapter_response.get("gateway_reference")
+            if idempotency_key:
+                self.repository.create_idempotency_record(
+                    idempotency_key, transaction.id, _request_hash(payload)
+                )
+
+            logger.info(
+                "transaction_initiated",
+                {
+                    "order_id": transaction.order_id,
+                    "transaction_id": transaction.id,
+                    "gateway": gateway,
+                    "gateway_reference": transaction.gateway_reference,
+                    "status": transaction.status,
+                },
+            )
+
+            return {
+                "transaction": transaction.to_dict(),
+                "gateway_response": adapter_response,
+                "idempotent_replay": False,
+                "failed_attempts": failed_attempts,
+            }
 
     def process_callback(self, payload: dict, callback_signature: str | None = None) -> dict:
         normalized = self.callback_normalizer.normalize(payload)
