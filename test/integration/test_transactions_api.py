@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from src.app import create_app
 from src.repositories.inmemory_repository import InMemoryRepository
+from src.services.callback_authenticator_service import compute_callback_signature
 
 
 class StaticRandom:
@@ -17,6 +18,16 @@ class StaticRandom:
 def start_client(dependencies: dict | None = None) -> TestClient:
     app = create_app(dependencies)
     return TestClient(app)
+
+
+def callback_headers(gateway: str, payload: dict) -> dict:
+    secrets = {
+        "razorpay": "razorpay-secret",
+        "payu": "payu-secret",
+        "cashfree": "cashfree-secret",
+    }
+    signature = compute_callback_signature(payload, secrets[gateway])
+    return {"x-callback-signature": signature}
 
 
 def test_initiate_transaction_and_process_success_callback() -> None:
@@ -46,6 +57,14 @@ def test_initiate_transaction_and_process_success_callback() -> None:
             "gateway": initiated["transaction"]["gateway"],
             "status": "success",
         },
+        headers=callback_headers(
+            initiated["transaction"]["gateway"],
+            {
+                "transaction_id": initiated["transaction"]["transaction_id"],
+                "gateway": initiated["transaction"]["gateway"],
+                "status": "success",
+            },
+        ),
     )
 
     assert callback_response.status_code == 200
@@ -74,10 +93,11 @@ def test_duplicate_callback_is_idempotently_deduplicated() -> None:
         "reason": "Customer Cancelled",
     }
 
-    first = client.post("/transactions/callback", json=payload)
+    headers = callback_headers(initiated["transaction"]["gateway"], payload)
+    first = client.post("/transactions/callback", json=payload, headers=headers)
     assert first.status_code == 200
 
-    second = client.post("/transactions/callback", json=payload)
+    second = client.post("/transactions/callback", json=payload, headers=headers)
     assert second.status_code == 200
     out = second.json()
     assert out["deduplicated"] is True
@@ -118,6 +138,14 @@ def test_callback_by_order_id_updates_latest_pending_attempt() -> None:
             "gateway": "razorpay",
             "status": "success",
         },
+        headers=callback_headers(
+            "razorpay",
+            {
+                "order_id": "ORD-RETRY",
+                "gateway": "razorpay",
+                "status": "success",
+            },
+        ),
     )
 
     assert callback.status_code == 200
@@ -141,14 +169,16 @@ def test_supports_payu_callback_payload_shape() -> None:
         },
     ).json()
 
+    payu_payload = {
+        "txnid": "ORD-PAYU",
+        "status": "SUCCESS",
+        "error_Message": None,
+    }
+    payu_payload["hash"] = compute_callback_signature(payu_payload, "payu-secret")
+
     callback = client.post(
         "/transactions/callback",
-        json={
-            "txnid": "ORD-PAYU",
-            "hash": "hash-value",
-            "status": "SUCCESS",
-            "error_Message": None,
-        },
+        json=payu_payload,
     )
 
     assert callback.status_code == 200
@@ -204,6 +234,14 @@ def test_callback_returns_not_found_when_transaction_missing() -> None:
             "gateway": "razorpay",
             "status": "success",
         },
+        headers=callback_headers(
+            "razorpay",
+            {
+                "transaction_id": "txn-missing",
+                "gateway": "razorpay",
+                "status": "success",
+            },
+        ),
     )
 
     assert response.status_code == 404
@@ -230,3 +268,36 @@ def test_initiate_returns_503_when_no_eligible_gateway_available() -> None:
 
     assert response.status_code == 503
     assert response.json() == {"error": "No eligible payment gateway available", "details": None}
+
+
+def test_callback_rejects_missing_signature() -> None:
+    client = start_client()
+
+    response = client.post(
+        "/transactions/callback",
+        json={
+            "transaction_id": "txn-missing",
+            "gateway": "razorpay",
+            "status": "success",
+        },
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"error": "Missing callback signature", "details": None}
+
+
+def test_callback_rejects_invalid_signature() -> None:
+    client = start_client()
+
+    response = client.post(
+        "/transactions/callback",
+        json={
+            "transaction_id": "txn-missing",
+            "gateway": "razorpay",
+            "status": "success",
+        },
+        headers={"x-callback-signature": "invalid"},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"error": "Invalid callback signature", "details": None}

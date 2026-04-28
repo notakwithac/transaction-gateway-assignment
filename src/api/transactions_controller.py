@@ -30,11 +30,16 @@ class TransactionsController:
         except Exception as error:
             return self.handle_error(error, request_id)
 
-    def callback(self, payload: dict, request_id: str | None = None) -> tuple[int, dict]:
+    def callback(
+        self,
+        payload: dict,
+        request_id: str | None = None,
+        callback_signature: str | None = None,
+    ) -> tuple[int, dict]:
         request_id = request_id or str(uuid.uuid4())
         try:
             validate_callback_request(payload)
-            result = self.transaction_service.process_callback(payload)
+            result = self.transaction_service.process_callback(payload, callback_signature)
             logger.info(
                 "callback_request_processed",
                 {

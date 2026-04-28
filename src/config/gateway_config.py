@@ -31,3 +31,11 @@ def get_routing_policy_config() -> dict:
         "unhealthy_duration_minutes": int(os.getenv("UNHEALTHY_DURATION_MINUTES", "30")),
         "min_sample_size": int(os.getenv("MIN_SAMPLE_SIZE", "20")),
     }
+
+
+def get_callback_auth_config() -> dict:
+    return {
+        GatewayName.RAZORPAY: os.getenv("RAZORPAY_CALLBACK_SECRET", "razorpay-secret"),
+        GatewayName.PAYU: os.getenv("PAYU_CALLBACK_SECRET", "payu-secret"),
+        GatewayName.CASHFREE: os.getenv("CASHFREE_CALLBACK_SECRET", "cashfree-secret"),
+    }

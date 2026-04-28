@@ -48,6 +48,7 @@ Service starts on `http://localhost:3000`.
 ### Callback
 
 - Endpoint: `POST /transactions/callback`
+- Signature: required via `x-callback-signature` header (HMAC SHA256 of payload using gateway secret), or gateway-native signature field (`hash`, `razorpay_signature`, `cf_signature`)
 - Generic payload:
 
 ```json
@@ -107,3 +108,6 @@ docker compose up --build
 - `HEALTH_WINDOW_MINUTES`
 - `UNHEALTHY_DURATION_MINUTES`
 - `MIN_SAMPLE_SIZE`
+- `RAZORPAY_CALLBACK_SECRET`
+- `PAYU_CALLBACK_SECRET`
+- `CASHFREE_CALLBACK_SECRET`

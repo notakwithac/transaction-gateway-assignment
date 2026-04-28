@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import uuid
 from datetime import datetime, timezone
 
@@ -12,12 +14,19 @@ def _to_iso(value: datetime) -> str:
 
 class TransactionService:
     def __init__(
-        self, repository, routing_service, health_service, callback_normalizer, gateway_adapters
+        self,
+        repository,
+        routing_service,
+        health_service,
+        callback_normalizer,
+        callback_authenticator,
+        gateway_adapters,
     ) -> None:
         self.repository = repository
         self.routing_service = routing_service
         self.health_service = health_service
         self.callback_normalizer = callback_normalizer
+        self.callback_authenticator = callback_authenticator
         self.gateway_adapters = gateway_adapters
 
     def initiate(self, payload: dict) -> dict:
@@ -48,8 +57,9 @@ class TransactionService:
 
         return {"transaction": transaction.to_dict(), "gateway_response": adapter_response}
 
-    def process_callback(self, payload: dict) -> dict:
+    def process_callback(self, payload: dict, callback_signature: str | None = None) -> dict:
         normalized = self.callback_normalizer.normalize(payload)
+        self.callback_authenticator.verify(normalized["gateway"], payload, callback_signature)
         logger.info(
             "callback_normalized",
             {
