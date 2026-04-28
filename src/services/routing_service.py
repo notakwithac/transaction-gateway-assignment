@@ -14,11 +14,24 @@ class RoutingService:
 
     def pick_gateway(self, now: datetime | None = None) -> str:
         now = now or datetime.now(tz=timezone.utc)
-        gateways = [
-            gateway
-            for gateway in self.repository.get_gateway_configs()
-            if gateway["enabled"] and self.health_service.is_gateway_healthy(gateway["name"], now)
-        ]
+        gateways = []
+        for gateway in self.repository.get_gateway_configs():
+            if not gateway["enabled"]:
+                continue
+            if self.health_service.is_gateway_healthy(gateway["name"], now):
+                gateways.append(gateway)
+                continue
+
+            health = self.repository.get_gateway_health(gateway["name"])
+            logger.warn(
+                "gateway_excluded_from_routing",
+                {
+                    "gateway": gateway["name"],
+                    "health_status": health.status if health else None,
+                    "unhealthy_until": health.unhealthy_until if health else None,
+                    "reason": "circuit_breaker_open",
+                },
+            )
 
         if not gateways:
             logger.warn("gateway_selection_failed", {"reason": "no_eligible_gateway"})

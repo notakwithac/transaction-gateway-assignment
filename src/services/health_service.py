@@ -44,6 +44,7 @@ class HealthService:
         if state is None:
             return None
 
+        previous_status = state.status
         cutoff = minutes_ago(now, self.policy["health_window_minutes"])
         next_events = [
             event for event in state.events if _from_iso(event["timestamp"]) >= cutoff
@@ -52,6 +53,7 @@ class HealthService:
         state.events = next_events
         total_count = len(next_events)
         success_count = len([event for event in next_events if event["success"]])
+        failure_count = total_count - success_count
         success_rate = 1 if total_count == 0 else success_count / total_count
 
         if (
@@ -62,15 +64,37 @@ class HealthService:
             state.unhealthy_until = _to_iso(
                 now + timedelta(minutes=self.policy["unhealthy_duration_minutes"])
             )
-            logger.warn(
-                "gateway_marked_unhealthy",
-                {
-                    "gateway": gateway,
-                    "success_rate": success_rate,
-                    "total_count": total_count,
-                    "unhealthy_until": state.unhealthy_until,
-                },
-            )
+            if previous_status != GatewayStatus.UNHEALTHY:
+                logger.warn(
+                    "gateway_circuit_breaker_opened",
+                    {
+                        "gateway": gateway,
+                        "success_rate": success_rate,
+                        "success_threshold": self.policy["success_threshold"],
+                        "total_count": total_count,
+                        "success_count": success_count,
+                        "failure_count": failure_count,
+                        "min_sample_size": self.policy["min_sample_size"],
+                        "unhealthy_until": state.unhealthy_until,
+                    },
+                )
+
+        log_context = {
+            "gateway": gateway,
+            "probe_result": "up" if is_success else "down",
+            "status": state.status,
+            "success_rate": success_rate,
+            "success_count": success_count,
+            "failure_count": failure_count,
+            "total_count": total_count,
+            "success_threshold": self.policy["success_threshold"],
+            "min_sample_size": self.policy["min_sample_size"],
+            "unhealthy_until": state.unhealthy_until,
+        }
+        if is_success:
+            logger.info("gateway_health_sample_recorded", log_context)
+        else:
+            logger.warn("gateway_health_sample_recorded", log_context)
 
         self.repository.update_gateway_health(gateway, state)
         return {
@@ -80,4 +104,5 @@ class HealthService:
             "success_rate": success_rate,
             "total_count": total_count,
             "success_count": success_count,
+            "failure_count": failure_count,
         }

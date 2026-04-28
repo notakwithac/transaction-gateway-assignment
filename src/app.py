@@ -24,6 +24,7 @@ from src.services.health_service import HealthService
 from src.services.routing_service import RoutingService
 from src.services.transaction_service import TransactionService
 from src.utils.random import RandomProvider
+from src.utils.logger import logger
 
 
 def create_app(dependencies: dict | None = None) -> FastAPI:
@@ -72,7 +73,13 @@ def create_app(dependencies: dict | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if health_check_config["enabled"]:
+            logger.info(
+                "gateway_health_checks_enabled",
+                {"interval_seconds": health_check_config["interval_seconds"]},
+            )
             await health_checker.start()
+        else:
+            logger.warn("gateway_health_checks_disabled")
         try:
             yield
         finally:
