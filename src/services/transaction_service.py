@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -10,6 +11,19 @@ from src.utils.logger import logger
 
 def _to_iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _request_hash(payload: dict) -> str:
+    return json.dumps(payload, separators=(",", ":"), sort_keys=True)
+
+
+def _gateway_response_for_replay(transaction: Transaction) -> dict:
+    return {
+        "acknowledged": True,
+        "gateway": transaction.gateway,
+        "gateway_reference": transaction.gateway_reference,
+        "status": "accepted",
+    }
 
 
 class TransactionService:
@@ -29,7 +43,23 @@ class TransactionService:
         self.callback_authenticator = callback_authenticator
         self.gateway_adapters = gateway_adapters
 
-    def initiate(self, payload: dict) -> dict:
+    def initiate(self, payload: dict, idempotency_key: str | None = None) -> dict:
+        if idempotency_key:
+            existing = self.repository.find_idempotency_record(idempotency_key)
+            if existing:
+                if existing["request_hash"] != _request_hash(payload):
+                    raise HttpError(409, "Idempotency key already used with different payload")
+                existing_transaction = self.repository.find_transaction_by_id(
+                    existing["transaction_id"]
+                )
+                if existing_transaction is None:
+                    raise HttpError(500, "Idempotency record is in inconsistent state")
+                return {
+                    "transaction": existing_transaction.to_dict(),
+                    "gateway_response": _gateway_response_for_replay(existing_transaction),
+                    "idempotent_replay": True,
+                }
+
         gateway = self.routing_service.pick_gateway()
         transaction = Transaction(
             id=str(uuid.uuid4()),
@@ -43,6 +73,10 @@ class TransactionService:
         self.repository.create_transaction(transaction)
         adapter_response = self.gateway_adapters[gateway].initiate_payment(transaction)
         transaction.gateway_reference = adapter_response.get("gateway_reference")
+        if idempotency_key:
+            self.repository.create_idempotency_record(
+                idempotency_key, transaction.id, _request_hash(payload)
+            )
 
         logger.info(
             "transaction_initiated",
@@ -55,7 +89,11 @@ class TransactionService:
             },
         )
 
-        return {"transaction": transaction.to_dict(), "gateway_response": adapter_response}
+        return {
+            "transaction": transaction.to_dict(),
+            "gateway_response": adapter_response,
+            "idempotent_replay": False,
+        }
 
     def process_callback(self, payload: dict, callback_signature: str | None = None) -> dict:
         normalized = self.callback_normalizer.normalize(payload)

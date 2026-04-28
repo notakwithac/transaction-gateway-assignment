@@ -64,7 +64,8 @@ def create_app(dependencies: dict | None = None) -> FastAPI:
         except JSONDecodeError:
             return JSONResponse(status_code=400, content={"error": "Invalid JSON payload"})
         request_id = request.headers.get("x-request-id")
-        status_code, body = controller.initiate(payload, request_id)
+        idempotency_key = request.headers.get("x-idempotency-key")
+        status_code, body = controller.initiate(payload, request_id, idempotency_key)
         return JSONResponse(status_code=status_code, content=body)
 
     @app.post("/transactions/callback")

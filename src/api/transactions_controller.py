@@ -12,15 +12,21 @@ class TransactionsController:
     def __init__(self, transaction_service) -> None:
         self.transaction_service = transaction_service
 
-    def initiate(self, payload: dict, request_id: str | None = None) -> tuple[int, dict]:
+    def initiate(
+        self,
+        payload: dict,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[int, dict]:
         request_id = request_id or str(uuid.uuid4())
         try:
             validate_initiate_request(payload)
-            result = self.transaction_service.initiate(payload)
+            result = self.transaction_service.initiate(payload, idempotency_key)
             logger.info(
                 "initiate_request_processed",
                 {
                     "request_id": request_id,
+                    "idempotency_key": idempotency_key,
                     "order_id": payload["order_id"],
                     "transaction_id": result["transaction"]["transaction_id"],
                     "gateway": result["transaction"]["gateway"],

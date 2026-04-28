@@ -31,6 +31,7 @@ Service starts on `http://localhost:3000`.
 ### Initiate Transaction
 
 - Endpoint: `POST /transactions/initiate`
+- Optional idempotency: `x-idempotency-key` header (same key + same payload replays original response, same key + different payload returns `409`)
 - Example payload:
 
 ```json

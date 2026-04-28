@@ -11,6 +11,7 @@ class InMemoryRepository:
     def __init__(self, gateway_configs: list[dict]) -> None:
         self.transactions: list[Transaction] = []
         self.gateway_configs = gateway_configs
+        self.idempotency_records: dict[str, dict] = {}
         self.gateway_health: dict[str, GatewayHealthState] = {}
         for gateway in gateway_configs:
             self.gateway_health[gateway["name"]] = GatewayHealthState(
@@ -33,6 +34,18 @@ class InMemoryRepository:
             if tx.id == transaction_id:
                 return tx
         return None
+
+    def find_idempotency_record(self, key: str) -> dict | None:
+        return self.idempotency_records.get(key)
+
+    def create_idempotency_record(self, key: str, transaction_id: str, request_hash: str) -> dict:
+        record = {
+            "key": key,
+            "transaction_id": transaction_id,
+            "request_hash": request_hash,
+        }
+        self.idempotency_records[key] = record
+        return record
 
     def find_latest_pending_by_order_and_gateway(
         self, order_id: str, gateway: str
