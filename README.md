@@ -1,5 +1,20 @@
 # Dynamic Payment Gateway Routing Service
 
+## Repository Details
+
+- GitHub: [notakwithac/transaction-gateway-assignment](https://github.com/notakwithac/transaction-gateway-assignment.git)
+- Default branch: `main`
+- Current history shape: `3` commits (iterative timeline)
+- Primary folders: `src/`, `test/`
+- Root files: `.gitignore`, `Dockerfile`, `README.md`, `docker-compose.yml`, `requirements.txt`
+
+### Clone
+
+```bash
+git clone https://github.com/notakwithac/transaction-gateway-assignment.git
+cd transaction-gateway-assignment
+```
+
 ## Run locally
 
 ```bash

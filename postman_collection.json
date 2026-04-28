@@ -1,0 +1,122 @@
+{
+  "info": {
+    "_postman_id": "2a6d9f71-9a0b-4693-853f-9d7ca6a22c2e",
+    "name": "Transaction Gateway Assignment",
+    "description": "Quick test collection for the Dynamic Payment Gateway Routing Service.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Initiate Transaction",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-request-id",
+            "value": "pm-init-001"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"order_id\": \"ORD123\",\n  \"amount\": 499.0,\n  \"payment_instrument\": {\n    \"type\": \"card\",\n    \"card_number\": \"****\",\n    \"expiry\": \"12/29\"\n  }\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/transactions/initiate",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "transactions",
+            "initiate"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Callback (Generic)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-request-id",
+            "value": "pm-callback-001"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"transaction_id\": \"<paste_transaction_id_from_initiate_response>\",\n  \"gateway\": \"razorpay\",\n  \"status\": \"success\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/transactions/callback",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "transactions",
+            "callback"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Callback (PayU-style Payload)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "x-request-id",
+            "value": "pm-callback-payu-001"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"txnid\": \"ORD-PAYU\",\n  \"hash\": \"hash-value\",\n  \"status\": \"SUCCESS\",\n  \"error_Message\": null\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/transactions/callback",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "transactions",
+            "callback"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "health"
+          ]
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    }
+  ]
+}
