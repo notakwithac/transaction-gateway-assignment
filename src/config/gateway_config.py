@@ -39,3 +39,22 @@ def get_callback_auth_config() -> dict:
         GatewayName.PAYU: os.getenv("PAYU_CALLBACK_SECRET", "payu-secret"),
         GatewayName.CASHFREE: os.getenv("CASHFREE_CALLBACK_SECRET", "cashfree-secret"),
     }
+
+
+def get_health_check_config() -> dict:
+    raw_success_rates = os.getenv("GATEWAY_HEALTH_CHECK_SUCCESS_RATES")
+    success_rates = {
+        GatewayName.RAZORPAY: 1.0,
+        GatewayName.PAYU: 1.0,
+        GatewayName.CASHFREE: 1.0,
+    }
+    if raw_success_rates:
+        parsed = json.loads(raw_success_rates)
+        for key, value in parsed.items():
+            success_rates[key.lower()] = float(value)
+
+    return {
+        "enabled": os.getenv("ENABLE_GATEWAY_HEALTH_CHECKS", "true").lower() == "true",
+        "interval_seconds": int(os.getenv("GATEWAY_HEALTH_CHECK_INTERVAL_SECONDS", "30")),
+        "success_rates": success_rates,
+    }

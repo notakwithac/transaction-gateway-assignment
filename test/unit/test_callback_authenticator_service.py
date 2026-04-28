@@ -45,3 +45,12 @@ def test_authenticator_accepts_valid_payu_hash_field() -> None:
     service = CallbackAuthenticatorService({"payu": secret})
 
     service.verify("payu", payload)
+
+
+def test_authenticator_accepts_generic_callback_signature_field() -> None:
+    payload = {"transaction_id": "txn-1", "gateway": "razorpay", "status": "success"}
+    secret = "razorpay-secret"
+    payload["callback_signature"] = compute_callback_signature(payload, secret)
+    service = CallbackAuthenticatorService({"razorpay": secret})
+
+    service.verify("razorpay", payload)

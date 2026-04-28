@@ -2,9 +2,68 @@
   "info": {
     "_postman_id": "2a6d9f71-9a0b-4693-853f-9d7ca6a22c2e",
     "name": "Transaction Gateway Assignment",
-    "description": "Quick test collection for the Dynamic Payment Gateway Routing Service.",
+    "description": "Quick test collection for the Dynamic Payment Gateway Routing Service. Callback requests require a valid HMAC signature (use x-callback-signature or gateway-specific signature headers).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const rawUrl = pm.request.url ? pm.request.url.toString() : \"\";",
+          "if (!rawUrl.includes(\"/transactions/callback\")) {",
+          "  return;",
+          "}",
+          "",
+          "function sortKeysDeep(value) {",
+          "  if (Array.isArray(value)) return value.map(sortKeysDeep);",
+          "  if (value && typeof value === \"object\") {",
+          "    return Object.keys(value)",
+          "      .sort()",
+          "      .reduce((acc, key) => {",
+          "        acc[key] = sortKeysDeep(value[key]);",
+          "        return acc;",
+          "      }, {});",
+          "  }",
+          "  return value;",
+          "}",
+          "",
+          "const AUTH_FIELDS = new Set([",
+          "  \"razorpay_signature\",",
+          "  \"hash\",",
+          "  \"cf_signature\",",
+          "  \"signature\",",
+          "  \"callback_signature\",",
+          "  \"callbackSignature\"",
+          "]);",
+          "",
+          "const payload = JSON.parse(pm.request.body && pm.request.body.raw ? pm.request.body.raw : \"{}\");",
+          "const filtered = {};",
+          "Object.keys(payload).forEach((key) => {",
+          "  if (!AUTH_FIELDS.has(key)) {",
+          "    filtered[key] = payload[key];",
+          "  }",
+          "});",
+          "",
+          "const gateway = String(payload.gateway || pm.collectionVariables.get(\"gateway\") || \"razorpay\").toLowerCase();",
+          "const defaultSecrets = {",
+          "  razorpay: \"razorpay-secret\",",
+          "  payu: \"payu-secret\",",
+          "  cashfree: \"cashfree-secret\"",
+          "};",
+          "const secret = pm.collectionVariables.get(\"gatewaySecret\") || defaultSecrets[gateway];",
+          "",
+          "const canonical = JSON.stringify(sortKeysDeep(filtered));",
+          "const signature = CryptoJS.HmacSHA256(canonical, secret).toString(CryptoJS.enc.Hex);",
+          "",
+          "pm.collectionVariables.set(\"callbackSignature\", signature);",
+          "pm.request.headers.upsert({ key: \"x-callback-signature\", value: signature });",
+          ""
+        ]
+      }
+    }
+  ],
   "item": [
     {
       "name": "Initiate Transaction",
@@ -48,6 +107,15 @@
           {
             "key": "x-request-id",
             "value": "pm-callback-001"
+          },
+          {
+            "key": "x-callback-signature",
+            "value": "{{callbackSignature}}"
+          },
+          {
+            "key": "x-razorpay-signature",
+            "value": "{{callbackSignature}}",
+            "disabled": true
           }
         ],
         "body": {
@@ -78,11 +146,20 @@
           {
             "key": "x-request-id",
             "value": "pm-callback-payu-001"
+          },
+          {
+            "key": "x-callback-signature",
+            "value": "{{callbackSignature}}"
+          },
+          {
+            "key": "x-payu-signature",
+            "value": "{{callbackSignature}}",
+            "disabled": true
           }
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"txnid\": \"ORD-PAYU\",\n  \"hash\": \"hash-value\",\n  \"status\": \"SUCCESS\",\n  \"error_Message\": null\n}"
+          "raw": "{\n  \"txnid\": \"ORD-PAYU\",\n  \"hash\": \"{{callbackSignature}}\",\n  \"status\": \"SUCCESS\",\n  \"error_Message\": null\n}"
         },
         "url": {
           "raw": "{{baseUrl}}/transactions/callback",
@@ -117,6 +194,18 @@
     {
       "key": "baseUrl",
       "value": "http://localhost:3000"
+    },
+    {
+      "key": "gateway",
+      "value": "razorpay"
+    },
+    {
+      "key": "gatewaySecret",
+      "value": ""
+    },
+    {
+      "key": "callbackSignature",
+      "value": ""
     }
   ]
 }

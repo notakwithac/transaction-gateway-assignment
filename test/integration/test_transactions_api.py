@@ -16,7 +16,10 @@ class StaticRandom:
 
 
 def start_client(dependencies: dict | None = None) -> TestClient:
-    app = create_app(dependencies)
+    merged_dependencies = {"health_check_config": {"enabled": False, "interval_seconds": 30}}
+    if dependencies:
+        merged_dependencies.update(dependencies)
+    app = create_app(merged_dependencies)
     return TestClient(app)
 
 
@@ -301,3 +304,33 @@ def test_callback_rejects_invalid_signature() -> None:
 
     assert response.status_code == 401
     assert response.json() == {"error": "Invalid callback signature", "details": None}
+
+
+def test_callback_accepts_gateway_specific_signature_header() -> None:
+    client = start_client()
+
+    initiated = client.post(
+        "/transactions/initiate",
+        json={
+            "order_id": "ORD-HDR",
+            "amount": 499,
+            "payment_instrument": {"type": "card", "card_number": "****", "expiry": "12/29"},
+        },
+    ).json()
+
+    payload = {
+        "transaction_id": initiated["transaction"]["transaction_id"],
+        "gateway": initiated["transaction"]["gateway"],
+        "status": "success",
+    }
+    secrets = {"razorpay": "razorpay-secret", "payu": "payu-secret", "cashfree": "cashfree-secret"}
+    signature = compute_callback_signature(payload, secrets[payload["gateway"]])
+
+    response = client.post(
+        "/transactions/callback",
+        json=payload,
+        headers={"x-razorpay-signature": signature},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["transaction"]["status"] == "success"

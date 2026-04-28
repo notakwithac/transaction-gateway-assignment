@@ -77,9 +77,11 @@ Service starts on `http://localhost:3000`.
 ## Gateway Health Rules
 
 - Rolling health window: `HEALTH_WINDOW_MINUTES` (default 15)
-- Threshold: `SUCCESS_THRESHOLD` (default 0.9)
+- Threshold: `SUCCESS_THRESHOLD` (default 0.9; gateways are shut off if rolling success rate drops below 90%)
 - Minimum samples: `MIN_SAMPLE_SIZE` (default 20)
 - Unhealthy cooldown: `UNHEALTHY_DURATION_MINUTES` (default 30)
+- Active probing: background health checks run every `GATEWAY_HEALTH_CHECK_INTERVAL_SECONDS` (default 30) when `ENABLE_GATEWAY_HEALTH_CHECKS=true`
+- Probe simulation (mock gateways): set `GATEWAY_HEALTH_CHECK_SUCCESS_RATES` (JSON) to control probe pass-rate per gateway, e.g. `{"razorpay":0.8,"payu":1.0,"cashfree":0.6}`
 
 ## Testing
 
@@ -112,3 +114,6 @@ docker compose up --build
 - `RAZORPAY_CALLBACK_SECRET`
 - `PAYU_CALLBACK_SECRET`
 - `CASHFREE_CALLBACK_SECRET`
+- `ENABLE_GATEWAY_HEALTH_CHECKS`
+- `GATEWAY_HEALTH_CHECK_INTERVAL_SECONDS`
+- `GATEWAY_HEALTH_CHECK_SUCCESS_RATES` (JSON map of gateway -> success probability between `0` and `1`)

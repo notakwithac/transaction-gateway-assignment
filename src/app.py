@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from json import JSONDecodeError
 
 from fastapi import FastAPI, Request
@@ -9,6 +10,7 @@ from src.api.transactions_controller import TransactionsController
 from src.config.gateway_config import (
     get_callback_auth_config,
     get_gateway_config,
+    get_health_check_config,
     get_routing_policy_config,
 )
 from src.gateways.cashfree_mock_adapter import CashfreeMockAdapter
@@ -17,6 +19,7 @@ from src.gateways.razorpay_mock_adapter import RazorpayMockAdapter
 from src.repositories.inmemory_repository import InMemoryRepository
 from src.services.callback_authenticator_service import CallbackAuthenticatorService
 from src.services.callback_normalizer_service import CallbackNormalizerService
+from src.services.gateway_health_checker_service import GatewayHealthCheckerService
 from src.services.health_service import HealthService
 from src.services.routing_service import RoutingService
 from src.services.transaction_service import TransactionService
@@ -26,6 +29,7 @@ from src.utils.random import RandomProvider
 def create_app(dependencies: dict | None = None) -> FastAPI:
     dependencies = dependencies or {}
     gateway_config = dependencies.get("gateway_config") or get_gateway_config()
+    health_check_config = dependencies.get("health_check_config") or get_health_check_config()
     repository = dependencies.get("repository") or InMemoryRepository(gateway_config)
     health_service = dependencies.get("health_service") or HealthService(
         repository, get_routing_policy_config()
@@ -39,10 +43,14 @@ def create_app(dependencies: dict | None = None) -> FastAPI:
         get_callback_auth_config()
     )
 
+    success_rates = health_check_config.get(
+        "success_rates",
+        {"razorpay": 1.0, "payu": 1.0, "cashfree": 1.0},
+    )
     gateway_adapters = dependencies.get("gateway_adapters") or {
-        "razorpay": RazorpayMockAdapter(),
-        "payu": PayuMockAdapter(),
-        "cashfree": CashfreeMockAdapter(),
+        "razorpay": RazorpayMockAdapter(success_rates.get("razorpay", 1.0), random_provider),
+        "payu": PayuMockAdapter(success_rates.get("payu", 1.0), random_provider),
+        "cashfree": CashfreeMockAdapter(success_rates.get("cashfree", 1.0), random_provider),
     }
 
     transaction_service = dependencies.get("transaction_service") or TransactionService(
@@ -53,9 +61,24 @@ def create_app(dependencies: dict | None = None) -> FastAPI:
         callback_authenticator,
         gateway_adapters,
     )
+    health_checker = dependencies.get("health_checker") or GatewayHealthCheckerService(
+        repository,
+        health_service,
+        gateway_adapters,
+        interval_seconds=health_check_config["interval_seconds"],
+    )
     controller = dependencies.get("controller") or TransactionsController(transaction_service)
 
-    app = FastAPI()
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        if health_check_config["enabled"]:
+            await health_checker.start()
+        try:
+            yield
+        finally:
+            await health_checker.stop()
+
+    app = FastAPI(lifespan=lifespan)
 
     @app.post("/transactions/initiate")
     async def initiate(request: Request) -> JSONResponse:
@@ -75,7 +98,13 @@ def create_app(dependencies: dict | None = None) -> FastAPI:
         except JSONDecodeError:
             return JSONResponse(status_code=400, content={"error": "Invalid JSON payload"})
         request_id = request.headers.get("x-request-id")
-        callback_signature = request.headers.get("x-callback-signature")
+        callback_signature = (
+            request.headers.get("x-callback-signature")
+            or request.headers.get("x-razorpay-signature")
+            or request.headers.get("x-payu-signature")
+            or request.headers.get("x-cashfree-signature")
+            or request.headers.get("x-signature")
+        )
         status_code, body = controller.callback(payload, request_id, callback_signature)
         return JSONResponse(status_code=status_code, content=body)
 

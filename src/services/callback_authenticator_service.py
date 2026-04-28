@@ -6,7 +6,14 @@ import json
 
 from src.errors.http_error import HttpError
 
-AUTH_FIELDS = {"razorpay_signature", "hash", "cf_signature", "signature"}
+AUTH_FIELDS = {
+    "razorpay_signature",
+    "hash",
+    "cf_signature",
+    "signature",
+    "callback_signature",
+    "callbackSignature",
+}
 
 
 def _payload_for_signing(payload: dict) -> dict:
@@ -40,10 +47,15 @@ class CallbackAuthenticatorService:
     ) -> str | None:
         if header_signature:
             return header_signature
+        generic = (
+            payload.get("signature")
+            or payload.get("callback_signature")
+            or payload.get("callbackSignature")
+        )
         if gateway == "razorpay":
-            return payload.get("razorpay_signature")
+            return payload.get("razorpay_signature") or generic
         if gateway == "payu":
-            return payload.get("hash")
+            return payload.get("hash") or generic
         if gateway == "cashfree":
-            return payload.get("cf_signature")
-        return payload.get("signature")
+            return payload.get("cf_signature") or generic
+        return generic
